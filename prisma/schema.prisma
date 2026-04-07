@@ -1,0 +1,245 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum HouseholdMember {
+  ben
+  genesis
+  shared
+}
+
+enum AttributionSource {
+  rule
+  manual
+}
+
+enum ConnectionState {
+  healthy
+  needs_update
+  error
+  syncing
+}
+
+enum AccountKind {
+  depository
+  credit
+  investment
+  loan
+}
+
+enum RuleField {
+  merchant
+  account
+  category
+}
+
+enum BudgetItemType {
+  fixed_expense
+  flexible
+  savings_goal
+}
+
+enum BudgetAssignmentSource {
+  rule
+  manual
+}
+
+model Household {
+  id          String                  @id @default(cuid())
+  name        String
+  createdAt   DateTime                @default(now())
+  updatedAt   DateTime                @updatedAt
+  users       User[]
+  connections InstitutionConnection[]
+  accounts    Account[]
+  transactions Transaction[]
+  rules       Rule[]
+  budgetItems BudgetItem[]
+  snapshots   NetWorthSnapshot[]
+}
+
+model User {
+  id            String          @id @default(cuid())
+  householdId   String
+  email         String          @unique
+  displayName   String
+  member        HouseholdMember
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  household     Household       @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  loginCodes    LoginCode[]
+  sessions      Session[]
+  attributions  TransactionAttribution[]
+}
+
+model LoginCode {
+  id         String   @id @default(cuid())
+  userId      String
+  codeHash    String
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  userId      String
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model InstitutionConnection {
+  id                String           @id @default(cuid())
+  householdId       String
+  itemId            String           @unique
+  institutionId     String?
+  institutionName   String
+  status            ConnectionState
+  plaidAccessToken  String
+  lastSyncAt        DateTime?
+  lastWebhookAt     DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  household         Household        @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  accounts          Account[]
+}
+
+model Account {
+  id                    String           @id @default(cuid())
+  householdId           String
+  institutionConnectionId String?
+  plaidAccountId        String?          @unique
+  name                  String
+  mask                  String?
+  kind                  AccountKind
+  subtype               String?
+  currentBalance        Decimal          @db.Decimal(14, 2)
+  availableBalance      Decimal?         @db.Decimal(14, 2)
+  currency              String           @default("USD")
+  isActive              Boolean          @default(true)
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+  household             Household        @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  institutionConnection InstitutionConnection? @relation(fields: [institutionConnectionId], references: [id], onDelete: SetNull)
+  transactions          Transaction[]
+  holdings              Holding[]
+}
+
+model Transaction {
+  id              String                  @id @default(cuid())
+  householdId     String
+  accountId       String
+  budgetItemId    String?
+  plaidTransactionId String?              @unique
+  pendingTransactionId String?
+  name            String
+  merchantName    String?
+  amount          Decimal                 @db.Decimal(14, 2)
+  currency        String                  @default("USD")
+  postedAt        DateTime
+  authorizedAt    DateTime?
+  pending         Boolean                 @default(false)
+  primaryCategory String?
+  detailedCategory String?
+  normalizedCategory String?
+  budgetAssignmentSource BudgetAssignmentSource?
+  notes           String?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+  household       Household               @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  account         Account                 @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  budgetItem      BudgetItem?             @relation(fields: [budgetItemId], references: [id], onDelete: SetNull)
+  attribution     TransactionAttribution?
+}
+
+model TransactionAttribution {
+  id            String             @id @default(cuid())
+  transactionId String             @unique
+  assignedById  String?
+  member        HouseholdMember
+  source        AttributionSource
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  transaction   Transaction        @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  assignedBy    User?              @relation(fields: [assignedById], references: [id], onDelete: SetNull)
+}
+
+model Rule {
+  id            String            @id @default(cuid())
+  householdId   String
+  name          String
+  field         RuleField
+  operator      String
+  pattern       String
+  normalizedCategory String?
+  assignMember  HouseholdMember?
+  priority      Int               @default(100)
+  active        Boolean           @default(true)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  household     Household         @relation(fields: [householdId], references: [id], onDelete: Cascade)
+}
+
+model BudgetItem {
+  id            String                 @id @default(cuid())
+  householdId   String
+  name          String
+  type          BudgetItemType
+  targetAmount  Decimal                @db.Decimal(14, 2)
+  notes         String?
+  active        Boolean                @default(true)
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+  household     Household              @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  matchers      BudgetMatcher[]
+  transactions  Transaction[]
+}
+
+model BudgetMatcher {
+  id           String      @id @default(cuid())
+  budgetItemId String
+  field        RuleField
+  operator     String
+  pattern      String
+  priority     Int         @default(100)
+  active       Boolean     @default(true)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  budgetItem   BudgetItem  @relation(fields: [budgetItemId], references: [id], onDelete: Cascade)
+}
+
+model Holding {
+  id          String   @id @default(cuid())
+  accountId    String
+  symbol       String
+  name         String
+  quantity     Decimal  @db.Decimal(18, 6)
+  price        Decimal  @db.Decimal(14, 2)
+  marketValue  Decimal  @db.Decimal(14, 2)
+  asOfDate     DateTime
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  account      Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+}
+
+model NetWorthSnapshot {
+  id            String   @id @default(cuid())
+  householdId   String
+  snapshotDate  DateTime
+  assets        Decimal  @db.Decimal(14, 2)
+  liabilities   Decimal  @db.Decimal(14, 2)
+  netWorth      Decimal  @db.Decimal(14, 2)
+  createdAt     DateTime @default(now())
+  household     Household @relation(fields: [householdId], references: [id], onDelete: Cascade)
+
+  @@unique([householdId, snapshotDate])
+}
